@@ -116,7 +116,18 @@ void CeVideoFrameSkipNotifyRendered(int rendered);
  *
  * Either signal alone can trigger a skip; neither being true resets the
  * consecutive-skip counter to 0 and forces a render regardless of the
- * ceiling, same as hitting the ceiling itself does. */
+ * ceiling, same as hitting the ceiling itself does.
+ *
+ * Skip Mode (v1.5.0, same as PopSNES v1.5.0 / PopGBA v1.4.0 / PopSG
+ * v1.5.0 / PopGB v1.5.0) adds Manual: always skip a fixed number of
+ * frames (Video Config's Manual number, Off/1..9) after every drawn
+ * frame, whether or not the emulation is behind - neither signal above
+ * is read. The dial above is Auto's number and is unchanged. */
 int CeVideoFrameSkipDecide(unsigned lastRetroRunMs, unsigned frameBudgetMs);
+
+/* For the debug log (v1.5.0): the Skip Mode in use ("auto"/"manual")
+ * and that mode's number (0 = Off). */
+const char *CeVideoGetFrameSkipModeName(void);
+int CeVideoGetFrameSkipNumber(void);
 
 #endif

@@ -122,6 +122,11 @@ static retro_audio_buffer_status_callback_t g_audioBuffStatusCb = NULL;
  * skip) until the first frame has actually completed once. */
 static unsigned s_lastRetroRunMs = 0;
 
+/* Frames the core actually drew (not skipped) - counted in
+ * ce_video_refresh(), printed as "drawn" on the "perf: actual fps" line
+ * every ~5s with the debug log on (v1.5.0, to check Skip Mode). */
+static unsigned g_perfDrawnFrames = 0;
+
 static bool ce_environment(unsigned cmd, void *data)
 {
     switch (cmd)
@@ -225,6 +230,7 @@ static void ce_video_refresh(const void *data, unsigned width, unsigned height, 
 
     if (!data)
         return; /* duplicate/skipped frame - nothing new to draw */
+    g_perfDrawnFrames++; /* for the "perf: actual fps" line */
 
     g_lastFrame = data;
     g_lastFrameW = width;
@@ -650,6 +656,18 @@ static int LoadRomPath(HWND hwnd, const wchar_t *romPath)
     CeLog("LoadRomPath: loaded, geometry=%ux%u fps=%.3f sample_rate=%.0f",
           avInfo.geometry.base_width, avInfo.geometry.base_height,
           avInfo.timing.fps, avInfo.timing.sample_rate);
+    {
+        /* ROM file name (no folder) in UTF-8, so a Japanese name reads
+         * correctly on a PC; plus the frame skip in use (v1.5.0). */
+        const wchar_t *name = wcsrchr(romPath, L'\\');
+        char nameUtf8[MAX_PATH * 3];
+
+        nameUtf8[0] = '\0';
+        WideCharToMultiByte(CP_UTF8, 0, name ? name + 1 : romPath, -1, nameUtf8, sizeof(nameUtf8), NULL, NULL);
+        nameUtf8[sizeof(nameUtf8) - 1] = '\0';
+        CeLog("LoadRomPath: rom=\"%s\" frameskip=%s %d", nameUtf8,
+              CeVideoGetFrameSkipModeName(), CeVideoGetFrameSkipNumber());
+    }
     CeAudioStart(avInfo.timing.sample_rate);
     g_targetFpsRounded = (avInfo.timing.fps > 0.5) ? (unsigned)(avInfo.timing.fps + 0.5) : 60;
 
@@ -2537,6 +2555,47 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLin
                 CeLog("WinMain: frame pacing fell %ldms behind schedule, resyncing", (long)-aheadMs);
                 s_deadlineMs = nowMs;
             }
+        }
+
+        /* "perf: actual fps" every ~5s (v1.5.0, to check Skip Mode on
+         * hardware - written only with the debug log on, like every
+         * CeLog() line): frames = emulated frames (drawn + skipped),
+         * drawn = frames the core actually drew, underruns = waveOut
+         * buffers the ring ran dry on (sound cut out), and the Skip Mode
+         * and number in use. A gap of over 1s between two frames (the
+         * menu or a dialog was open, or a ROM was loading) starts a new
+         * 5s window instead of averaging the pause in. The target is
+         * g_targetFpsRounded (QuickNES reports exactly 60). */
+        {
+            static DWORD    s_fpsT0 = 0, s_fpsLast = 0;
+            static unsigned s_fpsFrames = 0;
+            static unsigned s_fpsDrawn0 = 0;    /* g_perfDrawnFrames at s_fpsT0 */
+            static unsigned s_fpsUnderrun0 = 0; /* CeAudioGetUnderrunCount() at s_fpsT0 */
+            DWORD now = GetTickCount();
+
+            if (s_fpsT0 == 0 || now - s_fpsLast > 1000)
+            {
+                s_fpsT0 = now;
+                s_fpsFrames = 0;
+                s_fpsDrawn0 = g_perfDrawnFrames;
+                s_fpsUnderrun0 = CeAudioGetUnderrunCount();
+            }
+            else if (++s_fpsFrames, now - s_fpsT0 >= 5000)
+            {
+                unsigned fps10 = (unsigned)((s_fpsFrames * 10000u) / (now - s_fpsT0));
+                unsigned drawn = g_perfDrawnFrames - s_fpsDrawn0;
+                unsigned underruns = CeAudioGetUnderrunCount() - s_fpsUnderrun0;
+
+                CeLog("perf: actual fps=%u.%u (target %u.0) over %ums frames=%u drawn=%u underruns=%u frameskip=%s %d",
+                      fps10 / 10, fps10 % 10, g_targetFpsRounded, (unsigned)(now - s_fpsT0),
+                      s_fpsFrames, drawn, underruns,
+                      CeVideoGetFrameSkipModeName(), CeVideoGetFrameSkipNumber());
+                s_fpsT0 = now;
+                s_fpsFrames = 0;
+                s_fpsDrawn0 = g_perfDrawnFrames;
+                s_fpsUnderrun0 = CeAudioGetUnderrunCount();
+            }
+            s_fpsLast = now;
         }
 
         /* Periodic SRAM autosave - the pause-time save in

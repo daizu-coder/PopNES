@@ -120,6 +120,9 @@ static unsigned     s_whdrTimeoutMs = 100;
 static HANDLE       s_audioThread  = NULL;
 static volatile int s_audioRunning = 0;
 static volatile int s_paused       = 0;  /* mirrors ce_main.c's g_paused - see CeAudioSetPaused */
+/* Starved buffers while not paused, for the perf log (ce_main.c) - read
+ * through CeAudioGetUnderrunCount(). Written by the drain thread only. */
+static volatile unsigned s_underrunTotal = 0;
 static CeAudioBuffer s_buffers[CE_AUDIO_NUM_BUFFERS];
 
 static int s_volumeLevel = 8;     /* 0..10, matches the reference samples' own default; 0 = silent, replacing the old separate Mute checkbox (ported from an earlier Brain port's own Volume 0..10 - see ce_res.rc's IDD_SOUNDCONFIG comment) */
@@ -400,6 +403,11 @@ size_t CeAudioPushSamples(const int16_t *data, size_t frames)
     return frames;
 }
 
+unsigned CeAudioGetUnderrunCount(void)
+{
+    return s_underrunTotal;
+}
+
 void CeAudioGetBufferStatus(int *active, unsigned *occupancyPercent, int *underrunLikely)
 {
     unsigned used;
@@ -596,6 +604,7 @@ static DWORD WINAPI CeAudioThreadProc(LPVOID param)
             }
             else
             {
+                s_underrunTotal++; /* one starved (padded) buffer - for the perf log */
                 if (s_underrunBurstFrames == 0)
                 {
                     s_underrunBurstStartTick = GetTickCount();
